@@ -1,105 +1,70 @@
-use crate::core::float::AdriannFloat;
 use ndarray::ArrayView1;
-use ndarray_stats::DeviationExt;
-use std::fmt::Debug;
 
-/// Trait defining the interface for distance metrics
-pub trait DistanceMetric<F: AdriannFloat>: Send + Sync {
-    /// Computes the distance between two points. Panics if the points have different dimensions.
-    fn compute(&self, point1: &ArrayView1<F>, point2: &ArrayView1<F>) -> F;
+/// Trait for distance metrics over `f32` vectors.
+pub trait DistanceMetric: Send + Sync {
+    /// Computes the distance between two points. Callers must ensure
+    /// both views have the same length; the builder validates this
+    /// at dataset load time.
+    fn compute(&self, a: &ArrayView1<f32>, b: &ArrayView1<f32>) -> f32;
 }
 
-/// [Squared Euclidean Distance](https://en.wikipedia.org/wiki/Euclidean_distance)
+/// [Squared Euclidean distance](https://en.wikipedia.org/wiki/Euclidean_distance).
 #[derive(Debug, Clone, Copy)]
 pub struct SquaredEuclideanDistance;
 
-impl<F: AdriannFloat> DistanceMetric<F> for SquaredEuclideanDistance {
+impl DistanceMetric for SquaredEuclideanDistance {
     #[inline]
-    fn compute(&self, point1: &ArrayView1<F>, point2: &ArrayView1<F>) -> F {
-        point1.sq_l2_dist(point2).unwrap()
+    fn compute(&self, a: &ArrayView1<f32>, b: &ArrayView1<f32>) -> f32 {
+        a.iter().zip(b.iter()).fold(0.0, |acc, (&x, &y)| {
+            let d = x - y;
+            acc + d * d
+        })
     }
 }
 
-/// [Manhattan Distance](https://en.wikipedia.org/wiki/Taxicab_geometry)
+/// [Manhattan (L1) distance](https://en.wikipedia.org/wiki/Taxicab_geometry).
 #[derive(Debug, Clone, Copy)]
 pub struct ManhattanDistance;
 
-impl<F: AdriannFloat> DistanceMetric<F> for ManhattanDistance {
+impl DistanceMetric for ManhattanDistance {
     #[inline]
-    fn compute(&self, point1: &ArrayView1<F>, point2: &ArrayView1<F>) -> F {
-        point1.l1_dist(point2).unwrap()
-    }
-}
-
-/// [Chebyshev Distance](https://en.wikipedia.org/wiki/Chebyshev_distance)
-#[derive(Debug, Clone, Copy)]
-pub struct ChebyshevDistance;
-
-impl<F: AdriannFloat> DistanceMetric<F> for ChebyshevDistance {
-    #[inline]
-    fn compute(&self, point1: &ArrayView1<F>, point2: &ArrayView1<F>) -> F {
-        point1.linf_dist(point2).unwrap()
+    fn compute(&self, a: &ArrayView1<f32>, b: &ArrayView1<f32>) -> f32 {
+        a.iter()
+            .zip(b.iter())
+            .fold(0.0, |acc, (&x, &y)| acc + (x - y).abs())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ndarray::array;
-    use num_traits::ToPrimitive;
-    use crate::distances::{ChebyshevDistance, DistanceMetric, ManhattanDistance, SquaredEuclideanDistance};
 
     #[test]
     fn test_squared_euclidean_distance() {
-        let point1 = array![1.0, 2.0, 3.0];
-        let point2 = array![4.0, 5.0, 6.0];
-        let metric = SquaredEuclideanDistance;
-
-        let result = metric.compute(&point1.view(), &point2.view());
-        let expected = 27.0; // (4-1)^2 + (5-2)^2 + (6-3)^2
-
-        assert!((result - expected).to_f64().unwrap().abs() < 1e-6, "Expected {}, got {}", expected, result);
+        let p = array![1.0_f32, 2.0, 3.0];
+        let q = array![4.0_f32, 5.0, 6.0];
+        let d = SquaredEuclideanDistance.compute(&p.view(), &q.view());
+        assert!((d - 27.0).abs() < 1e-6);
     }
 
     #[test]
     fn test_manhattan_distance() {
-        let point1 = array![1.0, 2.0, 3.0];
-        let point2 = array![4.0, 5.0, 6.0];
-        let metric = ManhattanDistance;
-
-        let result = metric.compute(&point1.view(), &point2.view());
-        let expected = 9.0; // |4-1| + |5-2| + |6-3|
-
-        assert!((result - expected).to_f64().unwrap().abs() < 1e-6, "Expected {}, got {}", expected, result);
-    }
-
-    #[test]
-    fn test_chebyshev_distance() {
-        let point1 = array![1.0, 2.0, 3.0];
-        let point2 = array![4.0, 5.0, 6.0];
-        let metric = ChebyshevDistance;
-
-        let result = metric.compute(&point1.view(), &point2.view());
-        let expected = 3.0; // max(|4-1|, |5-2|, |6-3|)
-
-        assert!((result - expected).to_f64().unwrap().abs() < 1e-6, "Expected {}, got {}", expected, result);
+        let p = array![1.0_f32, 2.0, 3.0];
+        let q = array![4.0_f32, 5.0, 6.0];
+        let d = ManhattanDistance.compute(&p.view(), &q.view());
+        assert!((d - 9.0).abs() < 1e-6);
     }
 
     #[test]
     fn test_zero_distance() {
-        let point1 = array![1.0, 2.0, 3.0];
-        let point2 = array![1.0, 2.0, 3.0];
-
-        let metrics: Vec<Box<dyn DistanceMetric<f64>>> = vec![
+        let p = array![1.0_f32, 2.0, 3.0];
+        let metrics: Vec<Box<dyn DistanceMetric>> = vec![
             Box::new(SquaredEuclideanDistance),
             Box::new(ManhattanDistance),
-            Box::new(ChebyshevDistance),
         ];
-
-        for metric in metrics {
-            let result = metric.compute(&point1.view(), &point2.view());
-            let expected = 0.0;
-
-            assert!((result - expected).abs() < 1e-6, "Expected {}, got {}", expected, result);
+        for m in metrics {
+            assert!(m.compute(&p.view(), &p.view()).abs() < 1e-9);
         }
     }
 }

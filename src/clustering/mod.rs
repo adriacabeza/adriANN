@@ -1,4 +1,5 @@
-pub mod hierarchical;
-mod utils;
+pub mod random_sample;
 
-pub use hierarchical::{Cluster, ClusteringParams, InitializationMethod, HierarchicalClustering};
+pub use random_sample::{
+    CentroidCount, Cluster, ClusteringError, ClusteringParams, RandomSampleClustering,
+};

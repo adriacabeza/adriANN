@@ -1,13 +1,12 @@
-/// adriANN: An Approximate Nearest Neighbors library in Rust
+/// adriANN: An Approximate Nearest Neighbors library in Rust.
 ///
-/// This library is based on SPANN, a highly-efficient billion-scale approximate nearest neighbor search.
+/// Based on SPANN, with random-sample head-index selection in place of the
+/// paper's BK-tree-based hierarchical balanced clustering.
 ///
 /// # Modules
-/// - `clustering`: Contains the implementation of the hierarchical clustering algorithm used in SPANN.
-/// - `core`: Contains the core float data type.
-/// - `distances`: Contains the implementation of the distance metrics used everywhere in the project.
-/// - `spann`: Contains the implementation of the SPANN index.
+/// - `clustering`: random-sample clustering for head-index centroid selection.
+/// - `distances`: distance metrics and their serializable tag.
+/// - `spann`: the SPANN index, its builder, and on-disk posting lists.
 pub mod clustering;
-pub mod core;
 pub mod distances;
 pub mod spann;

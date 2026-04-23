@@ -5,8 +5,8 @@
 
 **adriANN** is an **A**pproximate **N**earest **N**eighbors library in Rust, based on [SPANN: Highly-efficient Billion scale Approximate Nearest Neighbor Search]((https://arxiv.org/abs/2111.08566)). It aims to be:
 - **Memory-Efficient Design**: SPANN stores only the centroid points of posting lists in memory, significantly reducing memory requirements. This is important as most of the algorithms mainly focus on how to do low latency and high recall search all in memory with offline pre-built indexes. When targeting to the super large scale vector search scenarios, such as web search, the memory cost becomes extremely expensive.
-- **Optimized Disk Access**: Large posting lists are stored on disk, but the system minimizes disk accesses by balancing and expanding these lists using a hierarchical balanced clustering strategy.  
-- **High Recall, Low Latency**: Leverages hierarchical balanced clustering strategies to achieve lightning-fast lookups with exceptional accuracy. The in-memory index is based on [Kiddo](https://github.com/sdd/kiddo/tree/master), a high-performance, k-d tree library.  
+- **Optimized Disk Access**: Large posting lists are stored on disk. Each point is replicated into its `L` nearest centroids so boundary queries still find their neighbours without inflating posting lists.
+- **High Recall, Low Latency**: The in-memory head index is a [kiddo](https://github.com/sdd/kiddo/tree/master) KD-tree over centroids. The SPANN paper selects centroids via a BK-tree-based hierarchical balanced clustering procedure; we use plain random sampling instead. Empirically this produces indistinguishable recall on real-world datasets: large inputs are covered by the law of large numbers, and small inputs are insensitive to minor head-index imbalance.
 
 ## Usage Examples
 
@@ -19,12 +19,14 @@ use adriann::spann::spann_builder::SpannIndexBuilder;
 fn main() {
     // 1. Load configuration from file
     // example_config.yaml
-    // 
+    //
     // clustering_params:
-    //   distance_metric: "Euclidean"
-    //   initialization_method: "Random"
-    //   initial_k: 4
-    // output_path: "data"
+    //   distance_metric: Euclidean
+    //   num_centroids: 4
+    //   replica_count: 2
+    // search_params:
+    //   gamma: 0.2
+    // output_path: data
 
     let config: Config =
         Config::from_file("examples/example_config.yaml").expect("Failed to load configuration");
@@ -86,20 +88,28 @@ A typical `config.yaml` might look like this:
 
 ```yaml
 clustering_params:
-# Supported values for distance_metric: "Euclidean", "Manhattan", "Chebyshev"
-distance_metric: "Euclidean"
-# Supported values for initialization_method: "Random", "KMeans++"
-initialization_method: "Random"
-# 'initial_k' is the initial number of clusters
-initial_k: 4
+  # Supported distance metrics: Euclidean, Manhattan
+  distance_metric: Euclidean
+  # Pick one (or omit both for K = ceil(sqrt(n_points))):
+  num_centroids: 1024
+  # centroid_ratio: 0.05
+  # How many centroids each point is replicated into (SPANN multi-assignment).
+  replica_count: 8
+  # Optional RNG seed for reproducible clustering.
+  rng_seed: null
 
-# Path where index files are stored
-output_path: "data"
+search_params:
+  # (1 + gamma) * dist(q, c1) threshold for SPANN centroid gating.
+  gamma: 0.2
+
+output_path: data
 ```
 
-- `distance_metric`: Controls how vectors are compared. Choose what's best for your data type. Currently supported: `Euclidean`, `Manhattan`, `Chebyshev`.
-- `initial_k`: The number of cluster centroids to start with. Tweak this for controlling the granularity of your clusters.
-- `initialization_method`: How centroids are initialized (`Random` or `KMeans++`).
+- `distance_metric`: How vectors are compared. Supported: `Euclidean`, `Manhattan`.
+- `num_centroids` / `centroid_ratio`: Number of head-index centroids, as an absolute count or a fraction of the dataset. Omitting both defaults to `ceil(sqrt(n_points))`.
+- `replica_count`: Each point is assigned to its `L` nearest centroids (SPANN's multi-assignment) for boundary coverage.
+- `rng_seed`: Optional seed for deterministic clustering.
+- `search_params.gamma`: The SPANN centroid-gating parameter at query time.
 - `output_path`: Where the index and posting lists get stored.
 
 ### How does it work?

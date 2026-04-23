@@ -2,10 +2,10 @@ use std::fs::File;
 use std::io::BufReader;
 
 use adriann::spann::config::Config;
+use adriann::spann::spann_builder::SpannIndexBuilder;
 use log::info;
 use ndarray::Array2;
 use std::io::Read;
-use adriann::spann::spann_builder::SpannIndexBuilder;
 
 fn read_fvecs_as_array(file_path: &str) -> Array2<f32> {
     let file = File::open(file_path).expect("Failed to open file");
@@ -90,12 +90,12 @@ fn main() {
     let config: Config =
         Config::from_file("examples/example_config.yaml").expect("Failed to load configuration");
 
-    let spann_index = SpannIndexBuilder::<f32>::new(config)
+    let spann_index = SpannIndexBuilder::new(config)
         .with_data(data.view())
         .build::<128>()
         .expect("Failed to build SPANN index");
     /*
-    let spann_index = SpannIndexBuilder::<f32>::new(config)
+    let spann_index = SpannIndexBuilder::new(config)
         .load::<128>()
         .expect("Failed to build SPANN index");
     */
@@ -105,7 +105,7 @@ fn main() {
     for (i, query_vector) in query.rows().into_iter().enumerate() {
         let result_points = spann_index
             .find_k_nearest_neighbor_spann(&query_vector, k)
-            .unwrap();
+            .expect("search failed");
         let result: Vec<usize> = result_points.iter().map(|point| point.point_id).collect();
         // Compare with ground truth (if available)
         if let Some(gt) = groundtruth.get(i) {

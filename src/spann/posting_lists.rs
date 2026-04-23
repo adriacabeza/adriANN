@@ -1,41 +1,41 @@
-use fxhash::FxHashMap;
+use fxhash::FxHashSet;
 use ndarray::Array2;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::{fs, io, path::PathBuf};
 
+const CLUSTER_IDS_FILE: &str = "cluster_ids.bin";
+
 #[derive(Serialize, Deserialize, Debug)]
-pub struct PointData<F> {
+pub struct PointData {
     pub point_id: usize,
-    pub vector: Vec<F>,
+    pub vector: Vec<f32>,
 }
 
-pub trait PostingListStore<F>: Sized {
-    /// Insert or update the posting list for a given `cluster_id`.
+pub trait PostingListStore: Sized {
     fn insert_posting_list(
         &mut self,
         cluster_id: usize,
-        vectors: Array2<F>,
+        vectors: Array2<f32>,
         point_ids: Vec<usize>,
     ) -> io::Result<()>;
-    fn get_posting_list(&self, cluster_id: usize) -> io::Result<Option<Vec<PointData<F>>>>;
+    fn get_posting_list(&self, cluster_id: usize) -> io::Result<Option<Vec<PointData>>>;
     fn save_to_directory(&self) -> io::Result<()>;
     fn load_from_directory(dir_path: &str) -> io::Result<Self>;
 }
 
 pub struct FileBasedPostingListStore {
     base_directory: PathBuf,
-    cluster_ids: FxHashMap<usize, ()>, // Track which cluster IDs exist
+    cluster_ids: FxHashSet<usize>,
 }
 
 impl FileBasedPostingListStore {
     pub fn new(directory: &str) -> io::Result<Self> {
         let base_directory = PathBuf::from(directory);
         fs::create_dir_all(&base_directory)?;
-
         Ok(Self {
             base_directory,
-            cluster_ids: FxHashMap::default(),
+            cluster_ids: FxHashSet::default(),
         })
     }
 
@@ -44,36 +44,36 @@ impl FileBasedPostingListStore {
             .join(format!("posting_list_{}.bin", cluster_id))
     }
 
-    fn load_cluster_ids(directory: &Path) -> io::Result<FxHashMap<usize, ()>> {
-        let path = directory.join("cluster_ids.bin");
+    fn load_cluster_ids(directory: &Path) -> io::Result<FxHashSet<usize>> {
+        let path = directory.join(CLUSTER_IDS_FILE);
         if !path.exists() {
-            return Ok(FxHashMap::default());
+            return Ok(FxHashSet::default());
         }
-
         let bytes = fs::read(path)?;
-        let cluster_ids: Vec<usize> =
-            bincode::deserialize(&bytes).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-
-        Ok(cluster_ids.into_iter().map(|id| (id, ())).collect())
+        let ids: Vec<usize> = bincode::deserialize(&bytes).map_err(io::Error::other)?;
+        Ok(ids.into_iter().collect())
     }
 }
 
-impl<F: Serialize + for<'de> Deserialize<'de> + Clone> PostingListStore<F>
-    for FileBasedPostingListStore
-{
+impl PostingListStore for FileBasedPostingListStore {
     fn insert_posting_list(
         &mut self,
         cluster_id: usize,
-        vectors: Array2<F>,
+        vectors: Array2<f32>,
         point_ids: Vec<usize>,
     ) -> io::Result<()> {
-        assert_eq!(
-            vectors.nrows(),
-            point_ids.len(),
-            "Number of vectors must match number of IDs"
-        );
+        if vectors.nrows() != point_ids.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "vector count ({}) does not match id count ({})",
+                    vectors.nrows(),
+                    point_ids.len()
+                ),
+            ));
+        }
 
-        let points: Vec<PointData<F>> = vectors
+        let points: Vec<PointData> = vectors
             .rows()
             .into_iter()
             .zip(point_ids)
@@ -84,32 +84,26 @@ impl<F: Serialize + for<'de> Deserialize<'de> + Clone> PostingListStore<F>
             .collect();
 
         let file_path = self.get_posting_list_path(cluster_id);
-        let encoded = bincode::serialize(&points)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
-
+        let encoded = bincode::serialize(&points).map_err(io::Error::other)?;
         fs::write(&file_path, encoded)?;
-
-        self.cluster_ids.insert(cluster_id, ());
-        PostingListStore::<F>::save_to_directory(self)?;
-
+        self.cluster_ids.insert(cluster_id);
+        self.save_to_directory()?;
         Ok(())
     }
 
-    fn get_posting_list(&self, cluster_id: usize) -> io::Result<Option<Vec<PointData<F>>>> {
-        if !self.cluster_ids.contains_key(&cluster_id) {
+    fn get_posting_list(&self, cluster_id: usize) -> io::Result<Option<Vec<PointData>>> {
+        if !self.cluster_ids.contains(&cluster_id) {
             return Ok(None);
         }
         let file_path = self.get_posting_list_path(cluster_id);
-        let points = bincode::deserialize(&fs::read(&file_path)?)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        let points = bincode::deserialize(&fs::read(&file_path)?).map_err(io::Error::other)?;
         Ok(Some(points))
     }
 
     fn save_to_directory(&self) -> io::Result<()> {
-        // Save cluster IDs in the new directory
-        let encoded = bincode::serialize(&self.cluster_ids.keys().collect::<Vec<_>>())
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-        fs::write(self.base_directory.join("cluster_ids.bin"), encoded)
+        let ids: Vec<usize> = self.cluster_ids.iter().copied().collect();
+        let encoded = bincode::serialize(&ids).map_err(io::Error::other)?;
+        fs::write(self.base_directory.join(CLUSTER_IDS_FILE), encoded)
     }
 
     fn load_from_directory(dir_path: &str) -> io::Result<Self> {
@@ -117,10 +111,9 @@ impl<F: Serialize + for<'de> Deserialize<'de> + Clone> PostingListStore<F>
         if !base_directory.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "Directory does not exist",
+                "directory does not exist",
             ));
         }
-
         let cluster_ids = Self::load_cluster_ids(&base_directory)?;
         Ok(Self {
             base_directory,
