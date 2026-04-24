@@ -78,6 +78,34 @@ impl fmt::Display for ClusteringError {
 
 impl std::error::Error for ClusteringError {}
 
+/// Internal: max-heap entry for per-point top-L centroid selection.
+/// Orders by distance ascending (smallest `dist` is `Less`), so the
+/// default `BinaryHeap` (max-heap) puts the worst element on top —
+/// exactly what we evict when a better candidate arrives.
+struct TopLEntry {
+    dist: f32,
+    cluster_id: usize,
+}
+
+impl PartialEq for TopLEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.dist == other.dist
+    }
+}
+impl Eq for TopLEntry {}
+impl PartialOrd for TopLEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for TopLEntry {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.dist
+            .partial_cmp(&other.dist)
+            .unwrap_or(std::cmp::Ordering::Greater)
+    }
+}
+
 pub struct RandomSampleClustering<'a> {
     pub clusters: Vec<Cluster>,
     pub data: ArrayView2<'a, f32>,
@@ -112,28 +140,38 @@ impl<'a> RandomSampleClustering<'a> {
         let centroid_indices: Vec<usize> = (0..n_points).choose_multiple(&mut rng, k);
 
         // For each point, compute distances to every centroid and take the
-        // L nearest. Emits (cluster_id, point_idx) pairs.
+        // L nearest via a bounded max-heap of size L. This avoids the
+        // `Vec<K>` allocation that dominates build time when K is large.
         let metric = &self.params.distance_metric;
         let assignments: Vec<(usize, usize)> = (0..n_points)
             .into_par_iter()
             .flat_map_iter(|point_idx| {
                 let point = self.data.row(point_idx);
-                let mut dists: Vec<(usize, f32)> = centroid_indices
-                    .iter()
-                    .enumerate()
-                    .map(|(cluster_id, &c_idx)| {
-                        (cluster_id, metric.compute(&point, &self.data.row(c_idx)))
-                    })
-                    .collect();
-                // Partial sort: the L smallest at the front, order among
-                // those L doesn't matter for posting-list membership.
-                dists.select_nth_unstable_by(l - 1, |a, b| {
-                    a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Greater)
-                });
-                dists
+                let point_slice = point.as_slice().expect("row not contiguous");
+
+                // Max-heap: peek gives the *worst* (largest distance) of the
+                // current top-L, which is what we evict when a better
+                // candidate arrives. `NotNan` keeps the heap `Ord`.
+                let mut top_l: std::collections::BinaryHeap<TopLEntry> =
+                    std::collections::BinaryHeap::with_capacity(l + 1);
+
+                for (cluster_id, &c_idx) in centroid_indices.iter().enumerate() {
+                    let c_row = self.data.row(c_idx);
+                    let c_slice = c_row.as_slice().expect("row not contiguous");
+                    let dist = metric.compute(point_slice, c_slice);
+                    if top_l.len() < l {
+                        top_l.push(TopLEntry { dist, cluster_id });
+                    } else if let Some(worst) = top_l.peek() {
+                        if dist < worst.dist {
+                            top_l.pop();
+                            top_l.push(TopLEntry { dist, cluster_id });
+                        }
+                    }
+                }
+
+                top_l
                     .into_iter()
-                    .take(l)
-                    .map(move |(cluster_id, _)| (cluster_id, point_idx))
+                    .map(move |e| (e.cluster_id, point_idx))
                     .collect::<Vec<_>>()
             })
             .collect();

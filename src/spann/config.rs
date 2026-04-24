@@ -5,12 +5,16 @@ use std::fmt;
 
 const DEFAULT_REPLICA_COUNT: usize = 8;
 const DEFAULT_GAMMA: f64 = 0.2;
+const DEFAULT_PROBE_COUNT: usize = 100;
 
 fn default_replica_count() -> usize {
     DEFAULT_REPLICA_COUNT
 }
 fn default_gamma() -> f64 {
     DEFAULT_GAMMA
+}
+fn default_probe_count() -> usize {
+    DEFAULT_PROBE_COUNT
 }
 
 /// How the number of head-index centroids is specified in config.
@@ -50,12 +54,18 @@ pub struct ClusteringParamsConfig {
 pub struct SearchParamsConfig {
     #[serde(default = "default_gamma")]
     pub gamma: f64,
+    /// How many centroids the KD-tree returns per query (SPANN's `k_c`).
+    /// Decoupled from the caller's `k` — with many centroids, top-k
+    /// alone drops recall. Default 100.
+    #[serde(default = "default_probe_count")]
+    pub probe_count: usize,
 }
 
 impl Default for SearchParamsConfig {
     fn default() -> Self {
         Self {
             gamma: DEFAULT_GAMMA,
+            probe_count: DEFAULT_PROBE_COUNT,
         }
     }
 }
@@ -65,7 +75,11 @@ pub struct Config {
     pub clustering_params: ClusteringParamsConfig,
     #[serde(default)]
     pub search_params: SearchParamsConfig,
-    pub output_path: String,
+    /// If present, the index is persisted and memory-mapped at this path.
+    /// If absent, the index lives in memory for the lifetime of the
+    /// process; use the builder's `.persist(path)` to override.
+    #[serde(default)]
+    pub output_path: Option<String>,
 }
 
 impl fmt::Display for Config {
@@ -90,7 +104,7 @@ impl fmt::Display for Config {
         writeln!(f, "    RNG seed: {:?}", self.clustering_params.rng_seed)?;
         writeln!(f, "  Search:")?;
         writeln!(f, "    gamma: {}", self.search_params.gamma)?;
-        writeln!(f, "  Output path: {}", self.output_path)?;
+        writeln!(f, "  Output path: {:?}", self.output_path)?;
         Ok(())
     }
 }

@@ -38,6 +38,9 @@ kiddo = { version = "5.0.3", features = ["serde"] }
 rand_distr = "0.4"
 fxhash = "0.2.1"
 rayon = "1.10.0"
+wide = "0.7"
+memmap2 = "0.9"
+bytemuck = "1"
 
 [dev-dependencies]
 criterion = {version = "0.5", features = ["html_reports"]}

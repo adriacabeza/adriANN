@@ -13,7 +13,7 @@ fn main() {
     let k = 1;
     let query_vector: Array1<f32> = Array1::from(vec![1.0, 2.0]);
     let result = spann_index
-        .find_k_nearest_neighbor_spann(&query_vector.view(), k)
+        .query(query_vector.as_slice().unwrap(), k)
         .expect("search failed");
     println!(
         "Nearest neighbour: point_id:{:?} and vector:{:?}",

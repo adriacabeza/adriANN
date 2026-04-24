@@ -12,4 +12,6 @@ clustering_params:
 search_params:
   gamma: 0.2
 
+# Omit output_path to build in memory. Present => mmap-backed on disk.
+# The builder's .persist(path) / .in_memory() methods override this.
 output_path: data

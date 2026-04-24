@@ -9,4 +9,5 @@
 /// - `spann`: the SPANN index, its builder, and on-disk posting lists.
 pub mod clustering;
 pub mod distances;
+pub mod io;
 pub mod spann;
