@@ -1,8 +1,17 @@
 clustering_params:
-  # Supported values for distance_metric include: "Euclidean", "Manhattan", "Chebyshev"
-  distance_metric: "Euclidean"
-  # Supported values for initialization_method include: "Random", "KMeans++"
-  initialization_method: "Random"
-  initial_k: 4
+  # Supported distance metrics: Euclidean, Manhattan
+  distance_metric: Euclidean
+  # Optional. Omit both to get K = ceil(sqrt(n_points)). Otherwise pick one:
+  num_centroids: 4
+  # centroid_ratio: 0.1
+  # How many centroids each point is replicated into (SPANN multi-assignment).
+  replica_count: 2
+  # Optional RNG seed for reproducible clustering.
+  rng_seed: null
 
-output_path: "data"
+search_params:
+  gamma: 0.2
+
+# Omit output_path to build in memory. Present => mmap-backed on disk.
+# The builder's .persist(path) / .in_memory() methods override this.
+output_path: data

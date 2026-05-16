@@ -1,0 +1,6 @@
+# Release builds target the host CPU so autovectorization can pick up AVX2 /
+# AVX-512 / NEON lanes on the machine doing the build. Override with
+# `CARGO_BUILD_RUSTFLAGS` (or a shadowing `.cargo/config.toml`) if shipping a
+# binary to a different CPU.
+[target.'cfg(all())']
+rustflags = ["-C", "target-cpu=native"]
